@@ -78,3 +78,7 @@ Plugins/*/Intermediate/*
 
 # Cache files for the editor to use
 DerivedDataCache/*
+
+# Python tooling caches
+__pycache__/
+*.py[cod]

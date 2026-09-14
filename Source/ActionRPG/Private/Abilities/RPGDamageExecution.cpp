@@ -1,6 +1,10 @@
 #include "Abilities/RPGDamageExecution.h"
 #include "Abilities/RPGAttributeSet.h"
 #include "AbilitySystemComponent.h"
+#include "Abilities/GameplayAbility.h"
+#include "Dodge/RPGDodgeComponent.h"
+#include "Dodge/RPGDodgeHitResolver.h"
+#include "RPGCharacterBase.h"
 
 struct RPGDamageStatics
 {
@@ -75,6 +79,18 @@ void URPGDamageExecution::Execute_Implementation(const FGameplayEffectCustomExec
 	float DamageDone = Damage * AttackPower / DefensePower;
 	if (DamageDone > 0.f)
 	{
+		if (FRPGDodgeHitResolver::ShouldAvoidDamageSpec(TargetActor, Spec)) { return; }
+		const ARPGCharacterBase* TargetCharacter = Cast<ARPGCharacterBase>(TargetActor);
+		const UGameplayAbility* SourceAbility = Spec.GetContext().GetAbility();
+		const FGameplayTag MeleeTag = FGameplayTag::RequestGameplayTag(TEXT("Ability.Melee"), false);
+		if (SourceActor && TargetCharacter && TargetCharacter->GetHealth() > 0.f && SourceAbility
+			&& MeleeTag.IsValid() && SourceAbility->GetAssetTags().HasTag(MeleeTag))
+		{
+			if (URPGDodgeComponent* Dodge = SourceActor->FindComponentByClass<URPGDodgeComponent>())
+			{
+				DamageDone *= Dodge->ConsumeCounterBonus();
+			}
+		}
 		OutExecutionOutput.AddOutputModifier(FGameplayModifierEvaluatedData(DamageStatics().DamageProperty, EGameplayModOp::Additive, DamageDone));
 	}
 }

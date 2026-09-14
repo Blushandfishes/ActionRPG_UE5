@@ -21,6 +21,7 @@ public class ActionRPG : ModuleRules
 				"Slate",
 				"SlateCore",
 				"InputCore",
+				"UMG",
 				"MoviePlayer",
 				"GameplayAbilities",
 				"GameplayTags",

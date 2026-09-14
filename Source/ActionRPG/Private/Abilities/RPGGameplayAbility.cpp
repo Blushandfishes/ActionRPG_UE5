@@ -2,6 +2,7 @@
 #include "Abilities/RPGAbilitySystemComponent.h"
 #include "Abilities/RPGTargetType.h"
 #include "RPGCharacterBase.h"
+#include "Dodge/RPGDodgeHitResolver.h"
 
 URPGGameplayAbility::URPGGameplayAbility() {}
 
@@ -15,6 +16,8 @@ FRPGGameplayEffectContainerSpec URPGGameplayAbility::MakeEffectContainerSpecFrom
 
 	if (OwningASC)
 	{
+		ReturnSpec.AttackId = OwningASC->GetCurrentAttackId();
+		if (!ReturnSpec.AttackId.IsValid()) { ReturnSpec.AttackId = FGuid::NewGuid(); }
 		// If we have a target type, run the targeting logic. This is optional, targets can be added later
 		if (Container.TargetType.Get())
 		{
@@ -55,11 +58,15 @@ FRPGGameplayEffectContainerSpec URPGGameplayAbility::MakeEffectContainerSpec(FGa
 TArray<FActiveGameplayEffectHandle> URPGGameplayAbility::ApplyEffectContainerSpec(const FRPGGameplayEffectContainerSpec& ContainerSpec)
 {
 	TArray<FActiveGameplayEffectHandle> AllEffects;
+	const FGameplayAbilityTargetDataHandle Targets = FRPGDodgeHitResolver::FilterTargets(ContainerSpec);
 
 	// Iterate list of effect specs and apply them to their target data
 	for (const FGameplayEffectSpecHandle& SpecHandle : ContainerSpec.TargetGameplayEffectSpecs)
 	{
-		AllEffects.Append(K2_ApplyGameplayEffectSpecToTarget(SpecHandle, ContainerSpec.TargetData));
+		if (SpecHandle.IsValid())
+		{
+			AllEffects.Append(K2_ApplyGameplayEffectSpecToTarget(SpecHandle, Targets));
+		}
 	}
 	return AllEffects;
 }

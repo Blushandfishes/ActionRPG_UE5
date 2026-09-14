@@ -29,4 +29,23 @@ public:
 	/** Version of function in AbilitySystemGlobals that returns correct type */
 	static URPGAbilitySystemComponent* GetAbilitySystemComponentFromActor(const AActor* Actor, bool LookForComponent = false);
 
+	/** Called by weapon notify states. State belongs to this ASC, never to a shared notify asset. */
+	void BeginAttackWindow(const UObject* WindowOwner, float Duration);
+	void EndAttackWindow(const UObject* WindowOwner);
+	FGuid GetCurrentAttackId();
+	void ClearAttackWindows();
+
+protected:
+	virtual void OnUnregister() override;
+
+private:
+	struct FAttackWindow
+	{
+		TWeakObjectPtr<const UObject> Owner;
+		FGuid Id;
+		double ExpiresAt = 0.0;
+	};
+	TArray<FAttackWindow> AttackWindows;
+	void PruneAttackWindows();
+
 };

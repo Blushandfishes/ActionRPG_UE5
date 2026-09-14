@@ -12,6 +12,11 @@
 
 class URPGGameplayAbility;
 class UGameplayEffect;
+class URPGTargetLockComponent;
+class URPGLockOnCameraComponent;
+class URPGCombatFacingComponent;
+class URPGMeleeAssistComponent;
+class URPGDodgeComponent;
 
 /** Base class for Character, Designed to be blueprinted */
 UCLASS()
@@ -22,6 +27,39 @@ class ACTIONRPG_API ARPGCharacterBase : public ACharacter, public IAbilitySystem
 public:
 	// Constructor and overrides
 	ARPGCharacterBase();
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Lock On")
+	URPGTargetLockComponent* TargetLock;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Lock On")
+	URPGLockOnCameraComponent* LockOnCamera;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Lock On")
+	URPGCombatFacingComponent* CombatFacing;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Lock On")
+	URPGMeleeAssistComponent* MeleeAssist;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Dodge")
+	URPGDodgeComponent* Dodge;
+
+	/** Shared entry point for keyboard, gamepad, touch and scripted dodge requests. */
+	UFUNCTION(BlueprintCallable, Category = "Combat|Dodge")
+	bool RequestDodge();
+
+	/** Designers may disable targeting during spawn, cinematics or invulnerable phases. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Lock On")
+	bool bCanBeTargetLocked = true;
+
+	UFUNCTION(BlueprintNativeEvent, BlueprintPure, Category = "Combat|Lock On")
+	bool CanBeLockedOnBy(AActor* Requester) const;
+	virtual bool CanBeLockedOnBy_Implementation(AActor* Requester) const;
+
+	UFUNCTION(BlueprintPure, Category = "Combat|Lock On")
+	bool IsTargetLocked() const;
+
+	UFUNCTION(BlueprintPure, Category = "Combat|Lock On")
+	AActor* GetLockedTarget() const;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void UnPossessed() override;
 	virtual void OnRep_Controller() override;

@@ -2,9 +2,19 @@
 #include "Items/RPGItem.h"
 #include "AbilitySystemGlobals.h"
 #include "Abilities/RPGGameplayAbility.h"
+#include "Targeting/RPGTargetLockComponent.h"
+#include "Targeting/RPGLockOnCameraComponent.h"
+#include "Targeting/RPGCombatFacingComponent.h"
+#include "Targeting/RPGMeleeAssistComponent.h"
+#include "Dodge/RPGDodgeComponent.h"
 
 ARPGCharacterBase::ARPGCharacterBase()
 {
+	TargetLock = CreateDefaultSubobject<URPGTargetLockComponent>(TEXT("TargetLock"));
+	LockOnCamera = CreateDefaultSubobject<URPGLockOnCameraComponent>(TEXT("LockOnCamera"));
+	CombatFacing = CreateDefaultSubobject<URPGCombatFacingComponent>(TEXT("CombatFacing"));
+	MeleeAssist = CreateDefaultSubobject<URPGMeleeAssistComponent>(TEXT("MeleeAssist"));
+	Dodge = CreateDefaultSubobject<URPGDodgeComponent>(TEXT("Dodge"));
 	// Create ability system component, and set it to be explicitly replicated
 	AbilitySystemComponent = CreateDefaultSubobject<URPGAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AbilitySystemComponent->SetIsReplicated(true);
@@ -14,6 +24,28 @@ ARPGCharacterBase::ARPGCharacterBase()
 
 	CharacterLevel = 1;
 	bAbilitiesInitialized = false;
+}
+
+bool ARPGCharacterBase::RequestDodge()
+{
+	return Dodge && Dodge->RequestDodge();
+}
+
+bool ARPGCharacterBase::CanBeLockedOnBy_Implementation(AActor* Requester) const
+{
+	const FGameplayTag ImmuneTag = FGameplayTag::RequestGameplayTag(TEXT("Status.DamageImmune"), false);
+	return bCanBeTargetLocked && Requester != this && GetHealth() > 0.f
+		&& !(AbilitySystemComponent && ImmuneTag.IsValid() && AbilitySystemComponent->HasMatchingGameplayTag(ImmuneTag));
+}
+
+bool ARPGCharacterBase::IsTargetLocked() const
+{
+	return TargetLock && TargetLock->IsLockedOn();
+}
+
+AActor* ARPGCharacterBase::GetLockedTarget() const
+{
+	return TargetLock ? TargetLock->GetTarget() : nullptr;
 }
 
 UAbilitySystemComponent* ARPGCharacterBase::GetAbilitySystemComponent() const
@@ -218,6 +250,8 @@ void ARPGCharacterBase::PossessedBy(AController* NewController)
 
 void ARPGCharacterBase::UnPossessed()
 {
+	if (Dodge) { Dodge->CancelDodge(); }
+
 	// Unmap from inventory source
 	if (InventorySource && InventoryUpdateHandle.IsValid())
 	{
@@ -229,6 +263,8 @@ void ARPGCharacterBase::UnPossessed()
 	}
 
 	InventorySource = nullptr;
+	Super::UnPossessed();
+	if (AbilitySystemComponent) { AbilitySystemComponent->RefreshAbilityActorInfo(); }
 }
 
 void ARPGCharacterBase::OnRep_Controller()
@@ -302,7 +338,15 @@ bool ARPGCharacterBase::ActivateAbilitiesWithItemSlot(FRPGItemSlot ItemSlot, boo
 
 	if (FoundHandle && AbilitySystemComponent)
 	{
-		return AbilitySystemComponent->TryActivateAbility(*FoundHandle, bAllowRemoteActivation);
+		const FGameplayAbilitySpecHandle AbilityHandle = *FoundHandle;
+		const FGameplayAbilitySpec* AbilitySpec = AbilitySystemComponent->FindAbilitySpecFromHandle(AbilityHandle);
+		if (!AbilitySpec || !AbilitySpec->Ability
+			|| !AbilitySpec->Ability->CanActivateAbility(AbilityHandle, AbilitySystemComponent->AbilityActorInfo.Get())
+			|| (Dodge && !Dodge->PrepareForAbility(AbilitySpec->Ability->GetAssetTags())))
+		{
+			return false;
+		}
+		return AbilitySystemComponent->TryActivateAbility(AbilityHandle, bAllowRemoteActivation);
 	}
 
 	return false;
@@ -331,12 +375,30 @@ void ARPGCharacterBase::GetActiveAbilitiesWithItemSlot(FRPGItemSlot ItemSlot, TA
 
 bool ARPGCharacterBase::ActivateAbilitiesWithTags(FGameplayTagContainer AbilityTags, bool bAllowRemoteActivation)
 {
-	if (AbilitySystemComponent)
+	if (!AbilitySystemComponent) { return false; }
+
+	TArray<FGameplayAbilitySpec*> MatchingSpecs;
+	AbilitySystemComponent->GetActivatableGameplayAbilitySpecsByAllMatchingTags(AbilityTags, MatchingSpecs);
+	// Activating/cancelling abilities may reallocate the ASC's internal list.
+	TArray<FGameplayAbilitySpec> AbilitiesToActivate;
+	AbilitiesToActivate.Reserve(MatchingSpecs.Num());
+	for (const FGameplayAbilitySpec* Spec : MatchingSpecs)
 	{
-		return AbilitySystemComponent->TryActivateAbilitiesByTag(AbilityTags, bAllowRemoteActivation);
+		if (Spec) { AbilitiesToActivate.Add(*Spec); }
 	}
 
-	return false;
+	bool bSuccess = false;
+	for (const FGameplayAbilitySpec& Spec : AbilitiesToActivate)
+	{
+		// Check costs and cooldowns before a valid melee request may cancel dodge recovery.
+		if (!Spec.Ability || !Spec.Ability->CanActivateAbility(Spec.Handle, AbilitySystemComponent->AbilityActorInfo.Get())
+			|| (Dodge && !Dodge->PrepareForAbility(Spec.Ability->GetAssetTags())))
+		{
+			continue;
+		}
+		bSuccess |= AbilitySystemComponent->TryActivateAbility(Spec.Handle, bAllowRemoteActivation);
+	}
+	return bSuccess;
 }
 
 void ARPGCharacterBase::GetActiveAbilitiesWithTags(FGameplayTagContainer AbilityTags, TArray<URPGGameplayAbility*>& ActiveAbilities)
@@ -385,6 +447,8 @@ void ARPGCharacterBase::HandleDamage(float DamageAmount, const FHitResult& HitIn
 
 void ARPGCharacterBase::HandleHealthChanged(float DeltaValue, const struct FGameplayTagContainer& EventTags)
 {
+	if (Dodge && GetHealth() <= 0.f) { Dodge->CancelDodge(); }
+
 	// We only call the BP callback if this is not the initial ability setup
 	if (bAbilitiesInitialized)
 	{

@@ -1,5 +1,6 @@
 #include "RPGBlueprintLibrary.h"
 #include "ActionRPGLoadingScreen.h"
+#include "Dodge/RPGDodgeHitResolver.h"
 
 
 URPGBlueprintLibrary::URPGBlueprintLibrary(const FObjectInitializer& ObjectInitializer)
@@ -59,6 +60,7 @@ FRPGGameplayEffectContainerSpec URPGBlueprintLibrary::AddTargetsToEffectContaine
 TArray<FActiveGameplayEffectHandle> URPGBlueprintLibrary::ApplyExternalEffectContainerSpec(const FRPGGameplayEffectContainerSpec& ContainerSpec)
 {
 	TArray<FActiveGameplayEffectHandle> AllEffects;
+	const FGameplayAbilityTargetDataHandle Targets = FRPGDodgeHitResolver::FilterTargets(ContainerSpec);
 
 	// Iterate list of gameplay effects
 	for (const FGameplayEffectSpecHandle& SpecHandle : ContainerSpec.TargetGameplayEffectSpecs)
@@ -66,9 +68,9 @@ TArray<FActiveGameplayEffectHandle> URPGBlueprintLibrary::ApplyExternalEffectCon
 		if (SpecHandle.IsValid())
 		{
 			// If effect is valid, iterate list of targets and apply to all
-			for (TSharedPtr<FGameplayAbilityTargetData> Data : ContainerSpec.TargetData.Data)
+			for (const TSharedPtr<FGameplayAbilityTargetData>& Data : Targets.Data)
 			{
-				AllEffects.Append(Data->ApplyGameplayEffectSpec(*SpecHandle.Data.Get()));
+				if (Data.IsValid()) { AllEffects.Append(Data->ApplyGameplayEffectSpec(*SpecHandle.Data.Get())); }
 			}
 		}
 	}

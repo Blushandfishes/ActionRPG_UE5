@@ -3,6 +3,7 @@
 #include "RPGCharacterBase.h"
 #include "GameplayEffect.h"
 #include "GameplayEffectExtension.h"
+#include "Dodge/RPGDodgeHitResolver.h"
 
 URPGAttributeSet::URPGAttributeSet()
 	: Health(1.f)
@@ -91,6 +92,20 @@ void URPGAttributeSet::PreAttributeChange(const FGameplayAttribute& Attribute, f
 	{
 		AdjustAttributeForMaxChange(Mana, MaxMana, NewValue, GetManaAttribute());
 	}
+}
+
+bool URPGAttributeSet::PreGameplayEffectExecute(FGameplayEffectModCallbackData& Data)
+{
+	if (!Super::PreGameplayEffectExecute(Data)) { return false; }
+	// Health modifiers can bypass the Damage execution entirely. Protect negative health deltas,
+	// while allowing healing and normal maximum-health adjustment to keep their existing behavior.
+	if (Data.EvaluatedData.Attribute == GetHealthAttribute()
+		&& Data.EvaluatedData.ModifierOp == EGameplayModOp::Additive && Data.EvaluatedData.Magnitude < 0.f
+		&& FRPGDodgeHitResolver::ShouldAvoidDamageSpec(Data.Target.GetAvatarActor(), Data.EffectSpec))
+	{
+		return false;
+	}
+	return true;
 }
 
 void URPGAttributeSet::PostGameplayEffectExecute(const FGameplayEffectModCallbackData& Data)

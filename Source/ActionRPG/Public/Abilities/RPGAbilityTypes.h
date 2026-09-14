@@ -46,6 +46,10 @@ struct FRPGGameplayEffectContainerSpec
 public:
 	FRPGGameplayEffectContainerSpec() {}
 
+	/** One attack/animation damage window. Copies retained by projectiles keep this identity. */
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = GameplayEffectContainer)
+	FGuid AttackId;
+
 	/** Computed target data */
 	UPROPERTY(EditAnywhere, BlueprintReadOnly, Category = GameplayEffectContainer)
 	FGameplayAbilityTargetDataHandle TargetData;

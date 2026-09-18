@@ -103,6 +103,36 @@ void URPGMeleeAssistComponent::BeginAttack(AActor* Target, UAnimMontage* Montage
 	StartWindup(PlayRate);
 }
 
+void URPGMeleeAssistComponent::QueueTargetForNextCombo(AActor* Target)
+{
+	// Observe a section entered by animation evaluation before this input. A new switch must not redirect it.
+	// TargetLock commits its new target after this call, so an older request can still enter that section first.
+	UpdateMontageState();
+	const URPGTargetLockComponent* Lock = TargetLock.Get();
+	if (bAttackActive && bMontageRequired && !bMontageBlendingOut && !bMontageEnded
+		&& Lock && Lock->IsLockedOn() && Lock->IsTargetEligible(Target))
+	{
+		PendingComboTarget = Target;
+	}
+}
+
+void URPGMeleeAssistComponent::ApplyPendingComboTarget()
+{
+	AActor* Target = PendingComboTarget.Get();
+	PendingComboTarget.Reset();
+	const URPGTargetLockComponent* Lock = TargetLock.Get();
+	ARPGCharacterBase* Character = GetPlayerCharacter();
+	if (Character && Lock && Lock->IsLockedOn() && Lock->GetTarget() == Target && Lock->IsTargetEligible(Target))
+	{
+		AttackTarget = Target;
+		LastTargetDirection = (Target->GetActorLocation() - Character->GetActorLocation()).GetSafeNormal2D();
+		if (LastTargetDirection.IsNearlyZero())
+		{
+			LastTargetDirection = Character->GetActorForwardVector().GetSafeNormal2D();
+		}
+	}
+}
+
 void URPGMeleeAssistComponent::StartWindup(float PlayRate)
 {
 	WindupElapsed = 0.f;
@@ -137,12 +167,15 @@ void URPGMeleeAssistComponent::EndAttack()
 	ExtraDisplacementUsed = 0.f;
 	ExtraDisplacementThisFrame = 0.f;
 	AttackTarget.Reset();
+	PendingComboTarget.Reset();
 	AttackMontage.Reset();
 }
 
 bool URPGMeleeAssistComponent::IsAssisting() const
 {
-	return bAttackActive && !bMontageBlendingOut && !bMontageEnded && AttackTarget.IsValid() && WindupElapsed < ActiveWindupDuration;
+	const URPGTargetLockComponent* Lock = TargetLock.Get();
+	return bAttackActive && !bMontageBlendingOut && !bMontageEnded && Lock && Lock->IsTargetEligible(AttackTarget.Get())
+		&& WindupElapsed < ActiveWindupDuration;
 }
 
 void URPGMeleeAssistComponent::NotifyAttackBlendingOut(uint64 Serial)
@@ -151,6 +184,7 @@ void URPGMeleeAssistComponent::NotifyAttackBlendingOut(uint64 Serial)
 	{
 		// Stop steering/lunging immediately, while retaining collision protection for the fading animation.
 		bMontageBlendingOut = true;
+		PendingComboTarget.Reset();
 	}
 }
 
@@ -160,6 +194,7 @@ void URPGMeleeAssistComponent::NotifyAttackMontageEnded(uint64 Serial)
 	{
 		bMontageBlendingOut = true;
 		bMontageEnded = true;
+		PendingComboTarget.Reset();
 		// End delegates may fire after root motion extraction but before CharacterMovement consumes it.
 		LastProtectedFrame = GFrameCounter + 1;
 	}
@@ -168,13 +203,30 @@ void URPGMeleeAssistComponent::NotifyAttackMontageEnded(uint64 Serial)
 void URPGMeleeAssistComponent::UpdateMontageState()
 {
 	if (!bAttackActive) { return; }
+	ARPGCharacterBase* Character = GetPlayerCharacter();
+	const URPGTargetLockComponent* Lock = TargetLock.Get();
+	if (!Character || Character->Dodge->IsDodging() || !Lock || !Lock->IsLockedOn())
+	{
+		EndAttack();
+		return;
+	}
+	if (Lock->GetTarget() != PendingComboTarget.Get() || !Lock->IsTargetEligible(PendingComboTarget.Get()))
+	{
+		PendingComboTarget.Reset();
+	}
+	if (!Lock->IsTargetEligible(AttackTarget.Get()))
+	{
+		// Death or temporary ineligibility stops steering toward this target, but the live montage still owns
+		// the attack. Retain its section history so a pending manual choice can start the next strike.
+		AttackTarget.Reset();
+		bTranslationEligibleAtStart = false;
+	}
 	if (bMontageEnded)
 	{
 		if (GFrameCounter > LastProtectedFrame) { EndAttack(); }
 		return;
 	}
 	if (!bMontageRequired) { return; }
-	ARPGCharacterBase* Character = GetPlayerCharacter();
 	UAnimInstance* AnimInstance = Character ? Character->GetMesh()->GetAnimInstance() : nullptr;
 	FAnimMontageInstance* Instance = AnimInstance && MontageInstanceID != INDEX_NONE
 		? AnimInstance->GetMontageInstanceForID(MontageInstanceID) : nullptr;
@@ -195,8 +247,10 @@ void URPGMeleeAssistComponent::UpdateMontageState()
 	if (!bMontageBlendingOut && !Section.IsNone() && !AssistedSections.Contains(Section)
 		&& (AssistedComboSections.IsEmpty() || AssistedComboSections.Contains(Section)))
 	{
-		// Combo sections share the frozen target, but each section receives at most one small budget.
+		// The current strike stays frozen; only a newly entered combo section consumes a manual choice.
+		// Preserve the existing once-per-section displacement budget even if the montage loops a section.
 		AssistedSections.Add(Section);
+		ApplyPendingComboTarget();
 		StartWindup(Instance->GetPlayRate());
 	}
 }
@@ -283,7 +337,7 @@ void URPGMeleeAssistComponent::UpdateAssist(float DeltaTime)
 	WindupElapsed += Step;
 	ARPGCharacterBase* Character = GetPlayerCharacter();
 	URPGTargetLockComponent* Lock = TargetLock.Get();
-	if (!Character || !Lock || !Lock->IsLockedOn() || !Lock->IsTargetEligible(AttackTarget.Get()))
+	if (!Character || Character->Dodge->IsDodging() || !Lock || !Lock->IsLockedOn())
 	{
 		EndAttack();
 		return;

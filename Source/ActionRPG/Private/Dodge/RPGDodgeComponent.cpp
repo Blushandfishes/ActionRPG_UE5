@@ -1,4 +1,5 @@
 #include "Dodge/RPGDodgeComponent.h"
+#include "Combat/RPGCombatInputComponent.h"
 #include "Dodge/RPGDodgeAbility.h"
 #include "Dodge/RPGDodgeConfig.h"
 #include "Dodge/RPGDodgeFeedbackComponent.h"
@@ -112,6 +113,11 @@ bool URPGDodgeComponent::ActivateDodge()
 	return ASC->TryActivateAbility(Handle, false);
 }
 
+bool URPGDodgeComponent::TryStartBufferedDodge()
+{
+	return BufferedUntil >= Now() && CanBeginNow() && ActivateDodge();
+}
+
 bool URPGDodgeComponent::StartDodge(URPGDodgeAbility* Ability)
 {
 	if (!Ability || !CanBeginNow()) { return false; }
@@ -130,6 +136,7 @@ bool URPGDodgeComponent::StartDodge(URPGDodgeAbility* Ability)
 	StartedAt = Now();
 	TravelElapsed = 0.f;
 	bDodging = true;
+	if (C->CombatInput) { C->CombatInput->NotifyDodgeStarted(); }
 	bRewardedThisDodge = false;
 	SetComponentTickEnabled(true);
 	UpdateTags();
@@ -250,7 +257,7 @@ void URPGDodgeComponent::TickComponent(float DeltaTime, ELevelTick TickType, FAc
 		else if (!Anim || !Anim->Montage_IsPlaying(Config->Montage)) { FinishDodge(true, false); }
 		else { C->SetActorRotation(DodgeDirection.Rotation()); }
 	}
-	if (BufferedUntil >= Now() && CanBeginNow()) { ActivateDodge(); }
+	TryStartBufferedDodge();
 	if (BufferedUntil < Now()) { BufferedUntil = -1.; }
 	for (auto It = AvoidedAttacks.CreateIterator(); It; ++It) { if (It.Value() <= Now()) { It.RemoveCurrent(); } }
 	UpdateTags();

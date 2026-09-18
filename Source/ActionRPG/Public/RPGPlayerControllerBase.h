@@ -3,6 +3,7 @@
 #include "ActionRPG.h"
 #include "GameFramework/PlayerController.h"
 #include "RPGInventoryInterface.h"
+#include "Targeting/RPGMouseTargetSwitchGesture.h"
 #include "RPGPlayerControllerBase.generated.h"
 
 class ARPGCharacterBase;
@@ -45,6 +46,14 @@ public:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Lock On", meta = (ClampMin = "1"))
 	float MouseSwitchThreshold = 24.f;
+
+	/** A flick must reach the displacement threshold within this many seconds. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Lock On", meta = (ClampMin = "0.05", Units = "s"))
+	float MouseSwitchGestureWindow = 0.15f;
+
+	/** Horizontal travel must exceed absolute vertical travel by this factor. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Lock On", meta = (ClampMin = "1"))
+	float MouseSwitchHorizontalRatio = 1.5f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Lock On", meta = (ClampMin = "0.05", Units = "s"))
 	float MouseSwitchRearmTime = 0.16f;
@@ -159,9 +168,7 @@ protected:
 	void UpdateMouseTargetSwitch(float DeltaTime);
 	TWeakObjectPtr<ARPGCharacterBase> LockOnCharacter;
 	bool bLockOnStateApplied = false;
-	bool bMouseSwitchArmed = true;
-	float MouseSwitchAccumulation = 0.f;
-	float MouseQuietTime = 0.f;
+	FRPGMouseTargetSwitchGesture MouseSwitchGesture;
 
 	UPROPERTY(Transient)
 	URPGLockOnReticleWidget* LockOnReticle = nullptr;

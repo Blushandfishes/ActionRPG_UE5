@@ -2,6 +2,7 @@
 
 #include "RPGCharacterBase.h"
 #include "Targeting/RPGLockOnMath.h"
+#include "Targeting/RPGMeleeAssistComponent.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/OverlapResult.h"
 #include "Engine/World.h"
@@ -175,6 +176,13 @@ void URPGTargetLockComponent::SetTarget(AActor* NewTarget)
 	const bool bPreviouslyActive = bLockActive;
 	CurrentTarget = NewTarget;
 	bLockActive = IsValid(NewTarget);
+	if (!bLockActive)
+	{
+		if (URPGMeleeAssistComponent* Assist = GetOwner()->FindComponentByClass<URPGMeleeAssistComponent>())
+		{
+			Assist->EndAttack();
+		}
+	}
 	bLastVisibility = true;
 	OccludedTime = 0.f;
 	TimeSinceVisibilityCheck = 0.f;
@@ -247,6 +255,12 @@ bool URPGTargetLockComponent::SwitchTarget(float Direction)
 	if (!Best)
 	{
 		return false;
+	}
+	// Only a successful explicit switch can redirect a later strike. Automatic replacement uses SetTarget
+	// directly and must not turn a death/occlusion change into a player attack command.
+	if (URPGMeleeAssistComponent* Assist = GetOwner()->FindComponentByClass<URPGMeleeAssistComponent>())
+	{
+		Assist->QueueTargetForNextCombo(Best->Actor);
 	}
 	SetTarget(Best->Actor);
 	return true;

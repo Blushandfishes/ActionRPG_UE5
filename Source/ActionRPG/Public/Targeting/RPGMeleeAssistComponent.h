@@ -11,7 +11,7 @@ class URPGTargetLockComponent;
 
 /**
  * Bounded melee startup assistance. The facing component owns rotation; this component only supplies its window/speed
- * and prevents animation root rotation from competing with it. Target identity is frozen for each attack.
+ * and prevents animation root rotation from competing with it. Target identity is frozen for each combo section.
  */
 UCLASS(ClassGroup = (Combat), meta = (BlueprintSpawnableComponent))
 class ACTIONRPG_API URPGMeleeAssistComponent : public UActorComponent
@@ -51,6 +51,9 @@ public:
 	uint64 GetAttackSerial() const { return AttackSerial; }
 	void NotifyAttackBlendingOut(uint64 Serial);
 	void NotifyAttackMontageEnded(uint64 Serial);
+
+	/** TargetLock calls this before committing a successful manual switch; apply only at the next combo startup. */
+	void QueueTargetForNextCombo(AActor* Target);
 
 	/** Maximum centre-to-centre distance for extra translation; facing assistance may begin farther away. */
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Combat|Melee Assist", meta = (ClampMin = "0", Units = "cm"))
@@ -92,6 +95,7 @@ private:
 	void InstallRootMotionFilter();
 	void StartWindup(float PlayRate);
 	void UpdateMontageState();
+	void ApplyPendingComboTarget();
 	bool GetTargetGap(FVector& Direction, float& Gap) const;
 	bool CanAddTranslation(FVector& Direction, float& Gap) const;
 	float GetExtraStepBudget(float DeltaTime, float ExistingApproach) const;
@@ -99,6 +103,9 @@ private:
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<AActor> AttackTarget;
+
+	UPROPERTY(Transient)
+	TWeakObjectPtr<AActor> PendingComboTarget;
 
 	UPROPERTY(Transient)
 	TWeakObjectPtr<UAnimMontage> AttackMontage;

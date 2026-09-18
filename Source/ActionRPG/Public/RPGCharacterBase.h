@@ -17,6 +17,7 @@ class URPGLockOnCameraComponent;
 class URPGCombatFacingComponent;
 class URPGMeleeAssistComponent;
 class URPGDodgeComponent;
+class URPGCombatInputComponent;
 
 /** Base class for Character, Designed to be blueprinted */
 UCLASS()
@@ -42,6 +43,18 @@ public:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Dodge")
 	URPGDodgeComponent* Dodge;
+
+	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "Combat|Input")
+	URPGCombatInputComponent* CombatInput;
+
+	UFUNCTION(BlueprintCallable, Category = "Combat|Input") bool RequestCombatMelee();
+	UFUNCTION(BlueprintCallable, Category = "Combat|Input") void SetCombatMeleeHeld(bool bHeld);
+	UFUNCTION(BlueprintCallable, Category = "Combat|Input") bool RequestCombatWeaponSwitch();
+	/** Immediate Blueprint adapter: true only when an attack or next combo section was accepted. */
+	UFUNCTION(BlueprintImplementableEvent, Category = "Combat|Input") bool TryExecuteBufferedMelee();
+	UFUNCTION(BlueprintImplementableEvent, BlueprintPure, Category = "Combat|Input")
+	void ReadCombatWeaponState(int32& CurrentIndex, TArray<AActor*>& Weapons) const;
+	UFUNCTION(BlueprintImplementableEvent, Category = "Combat|Input") bool ApplyBufferedWeapon(int32 Index);
 
 	/** Shared entry point for keyboard, gamepad, touch and scripted dodge requests. */
 	UFUNCTION(BlueprintCallable, Category = "Combat|Dodge")

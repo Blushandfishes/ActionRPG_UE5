@@ -7,6 +7,7 @@
 #include "Targeting/RPGCombatFacingComponent.h"
 #include "Targeting/RPGMeleeAssistComponent.h"
 #include "Dodge/RPGDodgeComponent.h"
+#include "Combat/RPGCombatInputComponent.h"
 
 ARPGCharacterBase::ARPGCharacterBase()
 {
@@ -15,6 +16,7 @@ ARPGCharacterBase::ARPGCharacterBase()
 	CombatFacing = CreateDefaultSubobject<URPGCombatFacingComponent>(TEXT("CombatFacing"));
 	MeleeAssist = CreateDefaultSubobject<URPGMeleeAssistComponent>(TEXT("MeleeAssist"));
 	Dodge = CreateDefaultSubobject<URPGDodgeComponent>(TEXT("Dodge"));
+	CombatInput = CreateDefaultSubobject<URPGCombatInputComponent>(TEXT("CombatInput"));
 	// Create ability system component, and set it to be explicitly replicated
 	AbilitySystemComponent = CreateDefaultSubobject<URPGAbilitySystemComponent>(TEXT("AbilitySystemComponent"));
 	AbilitySystemComponent->SetIsReplicated(true);
@@ -30,6 +32,10 @@ bool ARPGCharacterBase::RequestDodge()
 {
 	return Dodge && Dodge->RequestDodge();
 }
+
+bool ARPGCharacterBase::RequestCombatMelee() { return CombatInput && CombatInput->RequestMelee(); }
+void ARPGCharacterBase::SetCombatMeleeHeld(bool bHeld) { if (CombatInput) { CombatInput->SetMeleeHeld(bHeld); } }
+bool ARPGCharacterBase::RequestCombatWeaponSwitch() { return CombatInput && CombatInput->RequestWeaponSwitch(); }
 
 bool ARPGCharacterBase::CanBeLockedOnBy_Implementation(AActor* Requester) const
 {
@@ -250,6 +256,7 @@ void ARPGCharacterBase::PossessedBy(AController* NewController)
 
 void ARPGCharacterBase::UnPossessed()
 {
+	if (CombatInput) { CombatInput->ClearRequests(); }
 	if (Dodge) { Dodge->CancelDodge(); }
 
 	// Unmap from inventory source
@@ -442,11 +449,13 @@ bool ARPGCharacterBase::GetCooldownRemainingForTag(FGameplayTagContainer Cooldow
 
 void ARPGCharacterBase::HandleDamage(float DamageAmount, const FHitResult& HitInfo, const struct FGameplayTagContainer& DamageTags, ARPGCharacterBase* InstigatorPawn, AActor* DamageCauser)
 {
+	if (DamageAmount > 0.f && CombatInput) { CombatInput->ClearRequests(); }
 	OnDamaged(DamageAmount, HitInfo, DamageTags, InstigatorPawn, DamageCauser);	
 }
 
 void ARPGCharacterBase::HandleHealthChanged(float DeltaValue, const struct FGameplayTagContainer& EventTags)
 {
+	if (CombatInput && GetHealth() <= 0.f) { CombatInput->ClearRequests(); }
 	if (Dodge && GetHealth() <= 0.f) { Dodge->CancelDodge(); }
 
 	// We only call the BP callback if this is not the initial ability setup

@@ -5,6 +5,7 @@
 #include "Targeting/RPGCombatFacingComponent.h"
 #include "Targeting/RPGMeleeAssistComponent.h"
 #include "Dodge/RPGDodgeComponent.h"
+#include "Combat/RPGCombatInputComponent.h"
 #include "Targeting/RPGLockOnReticleWidget.h"
 #include "Components/InputComponent.h"
 #include "InputCoreTypes.h"
@@ -49,9 +50,7 @@ void ARPGPlayerControllerBase::ReleaseLockOnState()
 		PlayerCharacter->MeleeAssist->EndAttack();
 	}
 	bLockOnStateApplied = false;
-	MouseSwitchAccumulation = 0.f;
-	MouseQuietTime = 0.f;
-	bMouseSwitchArmed = true;
+	MouseSwitchGesture.Reset();
 }
 
 void ARPGPlayerControllerBase::SynchronizeLockOnState()
@@ -124,29 +123,15 @@ void ARPGPlayerControllerBase::UpdateMouseTargetSwitch(float DeltaTime)
 {
 	float MouseX = 0.f, MouseY = 0.f;
 	GetInputMouseDelta(MouseX, MouseY);
-	if (FMath::Abs(MouseX) < 0.5f)
-	{
-		MouseQuietTime += DeltaTime;
-		if (MouseQuietTime >= FMath::Max(0.05f, MouseSwitchRearmTime))
-		{
-			bMouseSwitchArmed = true;
-			MouseSwitchAccumulation = 0.f;
-		}
-		return;
-	}
-	MouseQuietTime = 0.f;
-	if (!bMouseSwitchArmed) { return; }
-	// Opposite-direction motion starts a new gesture instead of cancelling a stale one.
-	if (MouseX * MouseSwitchAccumulation < 0.f) { MouseSwitchAccumulation = 0.f; }
-	MouseSwitchAccumulation += MouseX;
-	if (FMath::Abs(MouseSwitchAccumulation) >= FMath::Max(1.f, MouseSwitchThreshold) / FMath::Max(0.1f, TargetSwitchSensitivity))
+	const float Threshold = FMath::Max(1.f, MouseSwitchThreshold) / FMath::Max(0.1f, TargetSwitchSensitivity);
+	const float Direction = MouseSwitchGesture.Update(MouseX, MouseY, DeltaTime, Threshold,
+		MouseSwitchGestureWindow, MouseSwitchHorizontalRatio, MouseSwitchRearmTime);
+	if (Direction != 0.f)
 	{
 		if (ARPGCharacterBase* PlayerCharacter = LockOnCharacter.Get())
 		{
-			PlayerCharacter->TargetLock->SwitchTarget(FMath::Sign(MouseSwitchAccumulation));
+			PlayerCharacter->TargetLock->SwitchTarget(Direction);
 		}
-		bMouseSwitchArmed = false;
-		MouseSwitchAccumulation = 0.f;
 	}
 }
 
@@ -164,6 +149,10 @@ void ARPGPlayerControllerBase::PlayerTick(float DeltaTime)
 	}
 	SynchronizeLockOnState();
 	Super::PlayerTick(DeltaTime);
+	if (ARPGCharacterBase* PlayerCharacter = Cast<ARPGCharacterBase>(GetPawn()))
+	{
+		PlayerCharacter->CombatInput->UpdateInput(DeltaTime);
+	}
 	SynchronizeLockOnState();
 	if (bLockOnStateApplied)
 	{
@@ -204,6 +193,7 @@ bool ARPGPlayerControllerBase::SetPause(bool bPause, FCanUnpause CanUnpauseDeleg
 	{
 		if (ARPGCharacterBase* PlayerCharacter = Cast<ARPGCharacterBase>(GetPawn()))
 		{
+			PlayerCharacter->CombatInput->ClearRequests();
 			PlayerCharacter->Dodge->CancelDodge();
 		}
 		ReleaseLockOnState();
@@ -213,6 +203,10 @@ bool ARPGPlayerControllerBase::SetPause(bool bPause, FCanUnpause CanUnpauseDeleg
 
 void ARPGPlayerControllerBase::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
+	if (ARPGCharacterBase* PlayerCharacter = Cast<ARPGCharacterBase>(GetPawn()))
+	{
+		PlayerCharacter->CombatInput->ClearRequests();
+	}
 	ReleaseLockOnState();
 	if (LockOnReticle) { LockOnReticle->RemoveFromParent(); }
 	Super::EndPlay(EndPlayReason);

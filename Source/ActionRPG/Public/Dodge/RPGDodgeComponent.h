@@ -37,6 +37,8 @@ public:
 	UFUNCTION(BlueprintPure, Category="Combat|Dodge") bool CanStartMelee() const;
 	UFUNCTION(BlueprintCallable, Category="Combat|Dodge") void CancelDodge(bool bClearCounter = true);
 	bool PrepareForAbility(const FGameplayTagContainer& AbilityTags);
+	/** Input arbitration may consume a ready dodge before an attack/weapon request. */
+	bool TryStartBufferedDodge();
 	FTransform ProcessRootMotion(const FTransform& WorldRootMotion, float DeltaSeconds);
 	bool TryAvoidHit(AActor* Source, const FGuid& AttackId, bool bCanPerfect, bool bUndodgeable = false, bool bContinuous = false);
 	float ConsumeCounterBonus();

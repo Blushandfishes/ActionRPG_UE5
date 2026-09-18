@@ -14,7 +14,7 @@
 | W / S | 保留现有镜头相对移动，向前接近或向后退开 |
 | A / D | 保持大致面向敌人并左右移动；镜头随目标方向平滑跟随 |
 | Q / E | 切换到当前目标画面左侧 / 右侧的相邻有效敌人 |
-| 向左 / 右甩鼠标 | 达到阈值后切换一次；停顿后可再次触发 |
+| 向左 / 右甩鼠标 | 短时间内横向位移达到阈值且明显大于纵向位移时切换一次；双轴停顿后可再次触发 |
 | 原有近战攻击键 | 启动现有 GAS 近战能力，并在起手阶段辅助朝向 |
 
 锁定目标身上显示一个浅金色小环和白色中心点。标记按屏幕 DPI 缩放，不截获鼠标或键盘输入；目标在背后或标记越出屏幕时不绘制。
@@ -44,7 +44,7 @@ flowchart TD
 | 目标选择 | `URPGTargetLockComponent` | 候选搜索、攻击资格、视线检测、评分、目标保留、自动替换、左右切换 | `ToggleLock`、`SwitchTarget`、`UpdateTarget`、`GetTarget`、`OnTargetChanged` |
 | 相机跟踪 | `URPGLockOnCameraComponent` | 接管当前相机摇臂的朝向、平滑目标点、角速度限制、近距稳定、退出恢复 | `BeginLock`、`UpdateCamera`、`EndLock` |
 | 角色转向 | `URPGCombatFacingComponent` | 锁定时关闭原有自动转向、平滑面向目标、提供镜头相对移动向量、退出恢复 | `BeginLock`、`UpdateFacing`、`GetLockedMovementDirection`、`EndLock` |
-| 攻击辅助 | `URPGMeleeAssistComponent` | 冻结本次攻击目标、识别起手 / 连段窗口、有限附加位移、过滤冲突根旋转、限制接近距离 | `BeginAttack`、`UpdateAssist`、`EndAttack`、`IsAssisting` |
+| 攻击辅助 | `URPGMeleeAssistComponent` | 冻结当前段目标、在下一段采用手动切换目标、识别起手 / 连段窗口、有限附加位移、过滤冲突根旋转、限制接近距离 | `BeginAttack`、`QueueTargetForNextCombo`、`UpdateAssist`、`EndAttack`、`IsAssisting` |
 
 另外，`RPGPlayerControllerLockOn.cpp` 负责输入、模块协调及界面 / 暂停条件；`URPGLockOnReticleWidget` 只负责显示目标标记。
 
@@ -106,7 +106,9 @@ A 虽稍远，但更接近屏幕中心，所以先锁 A。得分完全相同时�
 
 切换根据目标在相机空间中的水平有符号角度确定左右方向，优先选择指定方向上与当前目标角度间隔最小的候选，也就是画面中的相邻目标。角间隔相同才比较获得得分和对象路径。
 
-默认忽略间隔小于 3° 的重叠目标；切换冷却为 0.35 秒。鼠标横向位移累计达到 `24 / TargetSwitchSensitivity` 时触发一次，之后需至少 0.16 秒低位移停顿才重新武装。同方向持续移动不会逐帧切换；失败的切换也消耗冷却。
+默认忽略间隔小于 3° 的重叠目标；切换冷却为 0.35 秒。鼠标最近 0.15 秒滑动窗口内的横向位移达到 `24 / TargetSwitchSensitivity`，且至少为纵向绝对位移总和的 1.5 倍时，尝试切换一次。上下抖动不会互相抵消纵向位移，明显反向移动会重置手势方向。窗口边缘按时间比例裁剪最旧帧，避免帧率改变有效窗口长度。
+
+一次尝试后，需横、纵两轴均低位移停顿至少 0.16 秒才重新武装。同方向持续移动或只有纵向移动不会重新触发。即使切换失败或尚在冷却，手势也已消费；进入目标搜索但没有合适邻居的失败尝试同样消耗切换冷却。
 
 ## 4. 相机和角色如何平滑跟踪
 
@@ -141,7 +143,9 @@ GAS 蒙太奇任务成功播放带 `Ability.Melee` 标签的能力后，为本�
 
 默认起手窗口为 0.18 动画秒，实际时长为 `0.18 / abs(实例 PlayRate × 蒙太奇 RateScale)`。例如现有斧头 `RateScale = 1.5`，实例倍率为 1 时窗口为 0.12 秒。窗口内由转向模块以 540°/秒上限朝攻击目标转动；根运动过滤器暂时去除动画根旋转，避免同时有两个来源控制朝向。窗口结束后停止自动起手转向，动画恢复自身的根旋转。
 
-默认 `Combo1`～`Combo5` 段落在本次蒙太奇中首次进入时分别获得一次起手窗口和小幅位移预算。一个段落重复循环不会反复补充预算。连段共享本次攻击开始时冻结的目标，主动切换镜头目标不会让挥出的这一套攻击突然追向另一人；下一次新攻击使用新的锁定目标。
+默认 `Combo1`～`Combo5` 段落在本次蒙太奇中首次进入时分别获得一次起手窗口和小幅位移预算。一个段落重复循环不会反复补充预算。当前已挥出的段落保持起手时的目标；Q / E 或鼠标成功主动切换后，保存最后一次选择，在下一实际进入的辅助连段起手前重新验证并采用。该目标必须仍是当前锁定对象且可攻击；新段继续遵守原有转向、距离、角度和位移预算。
+
+死亡后的自动换锁不会登记主动改向。原攻击目标死亡会停止对它的转向和吸附，同时保留蒙太奇段落跟踪，让有效的手动选择仍可在下一段生效。攻击淡出、取消或结束时清除尚未消费的选择。有关输入缓冲和状态清理，参见 [战斗操作优化](CombatInputSystem.md)。
 
 ### 5.2 何时允许附加位移
 
@@ -190,7 +194,7 @@ GAS 蒙太奇任务成功播放带 `Ability.Melee` 标签的能力后，为本�
 
 接入点为项目已有 `RPGAbilityTask_PlayMontageAndWaitForEvent`，不是额外复制一套攻击能力。任务成功开始蒙太奇后检查 `Ability.Melee` 标签及本地锁定状态，调用辅助组件；淡出、结束、取消和任务销毁通知对应的辅助状态。
 
-`BP_PlayerCharacter` 的 `DoMeleeAttack` 继续负责启动当前武器能力或调用 `JumpSectionForCombo`。辅助组件通过实际蒙太奇实例观察 `Combo1`～`Combo5` 的进入，不需要每帧从蓝图重复调用 `BeginAttack`。
+`BP_PlayerCharacter` 的 `DoMeleeAttack` 通过 `RequestCombatMelee` 提交短缓冲请求，`TryExecuteBufferedMelee` 负责实际启动当前武器能力或在原有通知窗口内调用 `JumpSectionForCombo`。成功登记连段与成功启动能力都返回成功，避免已接段的请求残留。辅助组件通过实际蒙太奇实例观察 `Combo1`～`Combo5` 的进入，不需要每帧从蓝图重复调用 `BeginAttack`。具体接线见 [战斗操作优化](CombatInputSystem.md)。
 
 ## 7. 可调参数
 
@@ -231,7 +235,9 @@ GAS 蒙太奇任务成功播放带 `Ability.Melee` 标签的能力后，为本�
 | 辅助连段列表 `AssistedComboSections` | Combo1～Combo5 | MeleeAssist | 哪些段落首次进入时重开辅助窗口 |
 | 切换灵敏度 `TargetSwitchSensitivity` | 1 | BP_PlayerController | 越大，甩鼠触发所需位移越小 |
 | 鼠标累计阈值 `MouseSwitchThreshold` | 24 | BP_PlayerController | 以输入系统的鼠标 delta 累计计量 |
-| 鼠标重新触发停顿 `MouseSwitchRearmTime` | 0.16 s | BP_PlayerController | 一个手势结束后的停顿时间 |
+| 鼠标手势窗口 `MouseSwitchGestureWindow` | 0.15 s | BP_PlayerController | 达到横向位移阈值的滑动时间窗口 |
+| 鼠标横向占比 `MouseSwitchHorizontalRatio` | 1.5 | BP_PlayerController | 横向位移相对纵向绝对位移的最小倍数 |
+| 鼠标重新触发停顿 `MouseSwitchRearmTime` | 0.16 s | BP_PlayerController | 两轴都静止后允许新手势的停顿时间 |
 | 锁定输入开关 `bLockOnInputEnabled` | 真 | BP_PlayerController | 为自定义 UI / 过场显式禁用锁定 |
 
 建议先调整搜索距离和半角，再调整镜头跟踪速度与角速度上限，最后逐武器观察起手窗口和吸附幅度。吸附太强时先减小 `AssistSpeed` 或 `WindupDuration`；不要通过放大角度门槛来补偿缺少转身动画。
@@ -276,6 +282,8 @@ GAS 蒙太奇任务成功播放带 `Ability.Melee` 标签的能力后，为本�
 联机扩展需要同步目标身份，由服务器验证攻击目标和位移边界，并将辅助移动纳入 `CharacterMovement` 的预测 / 重放流程。现有 GAS 本身支持网络，不代表新增的本地锁定与吸附已经具备完整网络预测能力。
 
 ## 10. 验证与验收记录
+
+以下为原锁定系统的历史验收。本轮加入的连段主动改目标、鼠标手势过滤和战斗输入适配应另行回归，验证范围见 [战斗操作优化](CombatInputSystem.md)。
 
 **验证日期：2026-09-10。UE 5.8 完整编译通过，6 项原生自动化测试和 15 项实际关卡集成检查全部通过。**
 

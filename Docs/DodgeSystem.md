@@ -38,6 +38,8 @@ IA_Roll.Started → BP_PlayerCharacter.DoRoll → ARPGCharacterBase.RequestDodge
 
 近战和技能通过角色的 `ActivateAbilitiesWithItemSlot`、`ActivateAbilitiesWithTags` 入口检查闪避门限。先运行能力本身的激活检查，再决定是否结束恢复段，避免资源不足或冷却未好时提前收招。闪避中的非近战能力请求被拒绝。新增战斗入口应继续使用这些角色入口，直接调用 ASC 激活能力可能绕过这层门限。
 
+[战斗操作优化](CombatInputSystem.md) 为近战增加独立的 0.15 秒短缓冲，仍等待此处的 0.38 秒门限；能够开始的已缓冲闪避优先执行。新闪避开始时清除之前的近战短缓冲和按住状态，闪避期间的新按下可以重新提交攻击。待换武器请求保留至自身 0.6 秒有效期，但必须等闪避及活动蒙太奇结束后才执行。该轮不修改本系统的动画、无敌时序或反击奖励，新增交互的验收与本文历史结果分开记录。
+
 ## 位移、镜头与清理
 
 `ARPGCharacterBase` 持有默认子组件 `Dodge`。`URPGDodgeAbility` 在玩家首次请求时由 ASC 授予，采用每角色一个实例、服务端执行策略；当前使用前提仍是单机本地玩家。生命周期由 `URPGDodgeComponent` 管理，配置由 `URPGDodgeConfig` 提供。

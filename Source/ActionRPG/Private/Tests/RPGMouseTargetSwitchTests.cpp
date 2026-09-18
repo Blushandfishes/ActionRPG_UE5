@@ -31,6 +31,22 @@ bool FRPGMouseSwitchFrameRateTest::RunTest(const FString& Parameters)
 			TestEqual(FString::Printf(TEXT("%d FPS: slow horizontal movement never builds stale displacement"), FPS), SlowAttempts, 0);
 			TestEqual(FString::Printf(TEXT("%d FPS: vertical gesture never switches"), FPS), VerticalAttempts, 0);
 			TestEqual(FString::Printf(TEXT("%d FPS: opposite Y deltas cannot manufacture dominance"), FPS), ShakingAttempts, 0);
+			for (const float Speed : {159.f, 160.f, 170.f, 180.f})
+			{
+				FRPGMouseTargetSwitchGesture Boundary;
+				int32 Attempts = 0;
+				for (int32 Frame = 0; Frame < FPS; ++Frame)
+				{
+					const float Attempt = Boundary.Update(Direction * Speed * Step, 0.f, Step);
+					if (Attempt != 0.f)
+					{
+						++Attempts;
+						TestEqual(TEXT("A threshold-speed flick retains its direction"), Attempt, Direction);
+					}
+				}
+				TestEqual(FString::Printf(TEXT("%d FPS: %.0f units/s respects the full 150 ms window"), FPS, Speed),
+					Attempts, Speed >= 160.f ? 1 : 0);
+			}
 		}
 	}
 	return true;
@@ -42,8 +58,11 @@ bool FRPGMouseSwitchWindowTest::RunTest(const FString& Parameters)
 {
 	FRPGMouseTargetSwitchGesture Gesture;
 	TestEqual(TEXT("First short displacement is not enough"), Gesture.Update(15.f, 0.f, 0.1f), 0.f);
-	TestEqual(TEXT("An expired displacement is discarded before reading the new sample"), Gesture.Update(15.f, 0.f, 0.1f), 0.f);
-	TestEqual(TEXT("Recent movement can finish a new 150 ms window"), Gesture.Update(9.f, 0.f, 0.05f), 1.f);
+	TestEqual(TEXT("Only the expired half of the oldest sample is discarded"), Gesture.Update(15.f, 0.f, 0.1f), 0.f);
+	TestEqual(TEXT("Recent movement completes the sliding 150 ms window"), Gesture.Update(9.f, 0.f, 0.05f), 1.f);
+	Gesture.Reset();
+	TestEqual(TEXT("First fraction of a boundary-speed gesture is below threshold"), Gesture.Update(16.f, 0.f, 0.1f), 0.f);
+	TestEqual(TEXT("The retained 50 ms plus a fresh 100 ms reaches exactly 24 units"), Gesture.Update(16.f, 0.f, 0.1f), 1.f);
 	Gesture.Reset();
 	TestEqual(TEXT("Build initial rightward movement"), Gesture.Update(20.f, 0.f, 0.04f), 0.f);
 	TestEqual(TEXT("Reversal starts a fresh left gesture"), Gesture.Update(-20.f, 0.f, 0.04f), 0.f);

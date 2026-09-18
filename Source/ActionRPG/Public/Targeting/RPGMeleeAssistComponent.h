@@ -91,11 +91,13 @@ protected:
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+	friend struct FRPGMeleeRetargetTestAccess;
+
 	ARPGCharacterBase* GetPlayerCharacter() const;
 	void InstallRootMotionFilter();
 	void StartWindup(float PlayRate);
 	void UpdateMontageState();
-	void ApplyPendingComboTarget();
+	bool ApplyPendingComboTarget();
 	bool GetTargetGap(FVector& Direction, float& Gap) const;
 	bool CanAddTranslation(FVector& Direction, float& Gap) const;
 	float GetExtraStepBudget(float DeltaTime, float ExistingApproach) const;
@@ -126,6 +128,8 @@ private:
 	uint64 AttackSerial = 0;
 	uint64 LastProtectedFrame = 0;
 	int32 MontageInstanceID = INDEX_NONE;
+	FName LastMontageSection = NAME_None;
+	float LastMontagePosition = -1.f;
 	TSet<FName> AssistedSections;
 	float AttackElapsed = 0.f;
 	float WindupElapsed = 0.f;

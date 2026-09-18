@@ -87,6 +87,8 @@ public:
 	float MinimumSwitchSeparation = 3.f;
 
 private:
+	friend struct FRPGMeleeRetargetTestAccess;
+
 	struct FCandidate
 	{
 		AActor* Actor = nullptr;

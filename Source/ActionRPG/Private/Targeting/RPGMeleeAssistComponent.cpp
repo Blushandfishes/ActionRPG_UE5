@@ -92,6 +92,8 @@ void URPGMeleeAssistComponent::BeginAttack(AActor* Target, UAnimMontage* Montage
 		if (FAnimMontageInstance* Instance = Montage ? AnimInstance->GetActiveInstanceForMontage(Montage) : nullptr)
 		{
 			MontageInstanceID = Instance->GetInstanceID();
+			LastMontageSection = Instance->GetCurrentSection();
+			LastMontagePosition = Instance->GetPosition();
 			AssistedSections.Add(Instance->GetCurrentSection());
 		}
 	}
@@ -116,7 +118,7 @@ void URPGMeleeAssistComponent::QueueTargetForNextCombo(AActor* Target)
 	}
 }
 
-void URPGMeleeAssistComponent::ApplyPendingComboTarget()
+bool URPGMeleeAssistComponent::ApplyPendingComboTarget()
 {
 	AActor* Target = PendingComboTarget.Get();
 	PendingComboTarget.Reset();
@@ -130,7 +132,9 @@ void URPGMeleeAssistComponent::ApplyPendingComboTarget()
 		{
 			LastTargetDirection = Character->GetActorForwardVector().GetSafeNormal2D();
 		}
+		return true;
 	}
+	return false;
 }
 
 void URPGMeleeAssistComponent::StartWindup(float PlayRate)
@@ -159,6 +163,8 @@ void URPGMeleeAssistComponent::EndAttack()
 	bUseAnimationRootMotion = false;
 	LastProtectedFrame = 0;
 	MontageInstanceID = INDEX_NONE;
+	LastMontageSection = NAME_None;
+	LastMontagePosition = -1.f;
 	AssistedSections.Reset();
 	AttackElapsed = 0.f;
 	WindupElapsed = 0.f;
@@ -244,14 +250,33 @@ void URPGMeleeAssistComponent::UpdateMontageState()
 		return;
 	}
 	const FName Section = Instance->GetCurrentSection();
-	if (!bMontageBlendingOut && !Section.IsNone() && !AssistedSections.Contains(Section)
+	const float Position = Instance->GetPosition();
+	const float TimelineRate = Instance->GetPlayRate() * Instance->Montage->RateScale;
+	const bool bWrappedSection = LastMontagePosition >= 0.f && Section == LastMontageSection
+		&& ((TimelineRate >= 0.f && Position < LastMontagePosition - KINDA_SMALL_NUMBER)
+			|| (TimelineRate < 0.f && Position > LastMontagePosition + KINDA_SMALL_NUMBER));
+	const bool bEnteredSection = Section != LastMontageSection || bWrappedSection;
+	LastMontageSection = Section;
+	LastMontagePosition = Position;
+	if (!bMontageBlendingOut && bEnteredSection && !Section.IsNone()
 		&& (AssistedComboSections.IsEmpty() || AssistedComboSections.Contains(Section)))
 	{
-		// The current strike stays frozen; only a newly entered combo section consumes a manual choice.
-		// Preserve the existing once-per-section displacement budget even if the montage loops a section.
-		AssistedSections.Add(Section);
-		ApplyPendingComboTarget();
-		StartWindup(Instance->GetPlayRate());
+		// A real section entry consumes manual intent even when returning to an earlier section.
+		const bool bAppliedManualTarget = ApplyPendingComboTarget();
+		// Preserve the existing once-per-section assistance budget even if the montage loops a section.
+		if (!AssistedSections.Contains(Section))
+		{
+			AssistedSections.Add(Section);
+			StartWindup(Instance->GetPlayRate());
+		}
+		else if (bAppliedManualTarget)
+		{
+			// A repeated section may face the new manual choice, but cannot gain another lunge budget.
+			const float PreviousDisplacementUsed = ExtraDisplacementUsed;
+			StartWindup(Instance->GetPlayRate());
+			ExtraDisplacementUsed = PreviousDisplacementUsed;
+			bTranslationEligibleAtStart = false;
+		}
 	}
 }
 

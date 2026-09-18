@@ -3,6 +3,7 @@
 #include "Abilities/RPGGameplayAbility.h"
 #include "Dodge/RPGDodgeComponent.h"
 #include "Animation/AnimInstance.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/World.h"
 

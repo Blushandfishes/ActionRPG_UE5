@@ -46,6 +46,9 @@ namespace RPGCombatInputTest
 			GEngine->CreateNewWorldContext(EWorldType::Game).SetCurrentWorld(World);
 			Controller = World->SpawnActor<ARPGPlayerControllerBase>();
 			Controller->Player = NewObject<ULocalPlayer>(GEngine);
+			// This isolated world has not initialized actors, so the controller's usual
+			// PostInitializeComponents camera setup has not run. SetViewTarget needs it.
+			if (!Controller->PlayerCameraManager) { Controller->SpawnPlayerCameraManager(); }
 			FActorSpawnParameters Params;
 			Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 			Player = World->SpawnActor<ARPGCharacterBase>(FVector(0, 0, 100), FRotator::ZeroRotator, Params);
@@ -64,6 +67,18 @@ namespace RPGCombatInputTest
 			GEngine->DestroyWorldContext(World);
 		}
 		URPGCombatInputComponent* Input() const { return Player->CombatInput; }
+		bool ValidateContext(FAutomationTestBase& Test) const
+		{
+			if (Test.TestTrue(TEXT("Fixture is a living possessed local player"), FRPGCombatInputTestAccess::HasContext(Input())))
+			{
+				return true;
+			}
+			Test.AddError(FString::Printf(TEXT("Input fixture: authority=%d health=%.1f local=%d pawn=%s view=%s player=%s cursor=%d cinematic=%d paused=%d"),
+				Player->HasAuthority(), Player->GetHealth(), Controller->IsLocalController(), *GetNameSafe(Controller->GetPawn()),
+				*GetNameSafe(Controller->GetViewTarget()), *GetNameSafe(Player), Controller->bShowMouseCursor,
+				Controller->bCinematicMode, World->IsPaused()));
+			return false;
+		}
 		void StageBoth()
 		{
 			Player->SetCombatMeleeHeld(true);
@@ -89,8 +104,8 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGCombatInputExpiryTest, "ActionRPG.CombatInp
 bool FRPGCombatInputExpiryTest::RunTest(const FString& Parameters)
 {
 	RPGCombatInputTest::FFixture F;
+	if (!F.ValidateContext(*this)) { return false; }
 	URPGCombatInputComponent* Input = F.Input();
-	TestTrue(TEXT("Fixture is a living possessed local player"), FRPGCombatInputTestAccess::HasContext(Input));
 	TestTrue(TEXT("An attack rejected by the native adapter remains available briefly"), F.Player->RequestCombatMelee());
 	TestTrue(TEXT("Tap creates a buffered attack"), Input->HasBufferedMelee());
 	TestFalse(TEXT("A tap does not enable held repetition"), FRPGCombatInputTestAccess::IsHeld(Input));
@@ -123,6 +138,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGCombatInputDodgeCleanupTest, "ActionRPG.Com
 bool FRPGCombatInputDodgeCleanupTest::RunTest(const FString& Parameters)
 {
 	RPGCombatInputTest::FFixture F;
+	if (!F.ValidateContext(*this)) { return false; }
 	URPGCombatInputComponent* Input = F.Input();
 	F.StageBoth();
 	TestTrue(TEXT("Attack staged before dodge"), Input->HasBufferedMelee());
@@ -147,6 +163,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGCombatInputContextCleanupTest, "ActionRPG.C
 bool FRPGCombatInputContextCleanupTest::RunTest(const FString& Parameters)
 {
 	RPGCombatInputTest::FFixture F;
+	if (!F.ValidateContext(*this)) { return false; }
 	URPGCombatInputComponent* Input = F.Input();
 	const auto CheckCleared = [this, Input](const TCHAR* Reason)
 	{
@@ -190,6 +207,7 @@ IMPLEMENT_SIMPLE_AUTOMATION_TEST(FRPGCombatInputDamageCleanupTest, "ActionRPG.Co
 bool FRPGCombatInputDamageCleanupTest::RunTest(const FString& Parameters)
 {
 	RPGCombatInputTest::FFixture F;
+	if (!F.ValidateContext(*this)) { return false; }
 	URPGCombatInputComponent* Input = F.Input();
 	F.StageBoth();
 	F.ApplyAttribute(URPGAttributeSet::GetDamageAttribute(), 5.f);

@@ -64,7 +64,10 @@ def melee():
 
 
 def combo_open():
-    return bool(player.get_editor_property('bEnableComboPeriod'))
+    # The Blueprint flag can start true before the first notify has ever run.
+    # The actual adapter requires both the gate and its live notify object.
+    return bool(player.get_editor_property('bEnableComboPeriod')
+                and player.get_editor_property('JumpSectionNotify'))
 
 
 def idle():
@@ -143,15 +146,38 @@ def enter(name):
 
 
 def finish(status):
-    combat.clear_requests()
-    dodge.cancel_dodge()
-    anim.montage_stop(0.)
-    settings.set_editor_property('bThrottleCPUWhenNotForeground', saved_throttle)
-    unreal.SystemLibrary.execute_console_command(world, 't.MaxFPS ' + str(saved_fps), pc)
+    # Unregister before touching PIE objects: stopping PIE may already have
+    # destroyed them, and an exception must not leave this callback running.
+    unreal.unregister_slate_post_tick_callback(callback)
+    try:
+        live_world = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_game_world()
+        if live_world == world and unreal.SystemLibrary.is_valid(world):
+            if unreal.SystemLibrary.is_valid(combat):
+                combat.clear_requests()
+            if unreal.SystemLibrary.is_valid(dodge):
+                dodge.cancel_dodge()
+            if unreal.SystemLibrary.is_valid(anim):
+                anim.montage_stop(0.)
+    except Exception:
+        report['errors'].append('PIE cleanup: ' + traceback.format_exc())
+        status = 'error'
+    finally:
+        try:
+            settings.set_editor_property('bThrottleCPUWhenNotForeground', saved_throttle)
+        except Exception:
+            report['errors'].append('Throttle restoration: ' + traceback.format_exc())
+            status = 'error'
+        try:
+            subsystem = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+            console_world = subsystem.get_game_world() or subsystem.get_editor_world()
+            if console_world:
+                unreal.SystemLibrary.execute_console_command(console_world, 't.MaxFPS ' + str(saved_fps))
+        except Exception:
+            report['errors'].append('Frame-rate restoration: ' + traceback.format_exc())
+            status = 'error'
     report['status'] = status
     report['duration_seconds'] = round(time.monotonic() - began, 3)
     save()
-    unreal.unregister_slate_post_tick_callback(callback)
     unreal.log('COMBAT_INPUT_PIE_VERIFICATION_DONE: ' + status)
 
 
@@ -216,6 +242,37 @@ def tick(delta):
         elif stage == 'held_release' and elapsed > .1 and idle():
             check('Releasing attack prevents held-input repetition', combat.accepted_melee_count == baseline_count + 1 and not combat.has_buffered_melee())
             baseline_count = combat.accepted_melee_count
+            player.set_combat_melee_held(True)
+            check('Sustained-hold fixture starts one real melee', combat.accepted_melee_count == baseline_count + 1 and melee())
+            state['held_montage'] = montage()
+            assert state['held_montage'], 'Sustained-hold fixture did not start a montage'
+            state['held_start_section'] = str(anim.montage_get_current_section(state['held_montage']))
+            state['held_previous_position'] = anim.montage_get_position(state['held_montage'])
+            state['held_changed_section'] = False
+            enter('held_sustain')
+        elif stage == 'held_sustain' and combat.accepted_melee_count >= baseline_count + 2:
+            check('Holding attack registers the next combo without another press',
+                  combat.accepted_melee_count == baseline_count + 2 and current_montage == state['held_montage']
+                  and melee() and not combo_open() and not combat.has_buffered_melee())
+            player.set_combat_melee_held(False)
+            state['held_accepted_at_release'] = combat.accepted_melee_count
+            enter('sustained_release')
+        elif stage == 'sustained_release':
+            if current_montage == state['held_montage']:
+                position = anim.montage_get_position(current_montage)
+                if (str(anim.montage_get_current_section(current_montage)) != state['held_start_section']
+                        or position < state['held_previous_position'] - .1):
+                    state['held_changed_section'] = True
+                state['held_previous_position'] = position
+            if elapsed > .1 and idle():
+                check('A held combo reaches its next section after release', state['held_changed_section'])
+                check('Releasing a sustained hold prevents additional combo registrations',
+                      combat.accepted_melee_count == state['held_accepted_at_release'] and not combat.has_buffered_melee())
+                enter('sustained_idle')
+        elif stage == 'sustained_idle' and elapsed >= .2:
+            check('Released hold remains idle without a later extra attack',
+                  idle() and combat.accepted_melee_count == state['held_accepted_at_release'] and not combat.has_buffered_melee())
+            baseline_count = combat.accepted_melee_count
             check('Early-buffer test starts a real dodge', player.request_dodge() and dodge.is_dodging())
             enter('early_press')
         elif stage == 'early_press' and dodge.get_dodge_elapsed() >= .06:
@@ -264,16 +321,30 @@ def tick(delta):
             if (dodge.is_dodging() or current_montage) and index() != state['weapon_from']:
                 state['weapon_changed_while_busy'] = True
             if elapsed > .1 and idle():
-                check('Pending weapon applies once at the first idle safe point',
-                      index() == state['weapon_to'] and combat.applied_weapon_count == baseline_weapon_count + 1
-                      and not combat.has_buffered_weapon() and not state['weapon_changed_while_busy'])
-                baseline_weapon_count = combat.applied_weapon_count
-                state['expiry_index'] = index()
-                assert player.call_method('DoMeleeAttack') and montage() and melee(), 'Expiry fixture failed to activate real melee'
-                anim.montage_pause(montage())
-                check('Weapon request remains deferred behind real active melee',
-                      player.request_combat_weapon_switch() and combat.has_buffered_weapon() and index() == state['expiry_index'])
-                enter('weapon_expire')
+                # Slate can first see idle after the dodge tick, before the
+                # controller has had a frame to consume the pending weapon.
+                # Do not inject the next melee until that frame has elapsed.
+                state.setdefault('weapon_first_idle_time', t)
+                if index() == state['weapon_to'] and combat.applied_weapon_count == baseline_weapon_count + 1:
+                    state.setdefault('weapon_first_applied_time', t)
+                if t - state['weapon_first_idle_time'] >= .025:
+                    applied_time = state.get('weapon_first_applied_time')
+                    apply_delay = applied_time - state['weapon_first_idle_time'] if applied_time is not None else None
+                    check('Pending weapon applies once at the first idle safe point',
+                          index() == state['weapon_to'] and combat.applied_weapon_count == baseline_weapon_count + 1
+                          and not combat.has_buffered_weapon() and not state['weapon_changed_while_busy']
+                          and apply_delay is not None and apply_delay <= .06,
+                          {'first_idle_time': round(state['weapon_first_idle_time'], 4),
+                           'first_applied_time': round(applied_time, 4) if applied_time is not None else None,
+                           'observed_apply_delay': round(apply_delay, 4) if apply_delay is not None else None,
+                           'observation_delay': round(t - state['weapon_first_idle_time'], 4)})
+                    baseline_weapon_count = combat.applied_weapon_count
+                    state['expiry_index'] = index()
+                    assert player.call_method('DoMeleeAttack') and montage() and melee(), 'Expiry fixture failed to activate real melee'
+                    anim.montage_pause(montage())
+                    check('Weapon request remains deferred behind real active melee',
+                          player.request_combat_weapon_switch() and combat.has_buffered_weapon() and index() == state['expiry_index'])
+                    enter('weapon_expire')
         elif stage == 'weapon_expire' and elapsed >= .72:
             check('Weapon intent expires after 0.6 seconds without a safe point',
                   not combat.has_buffered_weapon() and index() == state['expiry_index']

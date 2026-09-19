@@ -168,14 +168,23 @@ bool FRPGMeleeRetargetRepeatedSectionTest::RunTest(const FString& Parameters)
 	F.EnterSection(0.05f);
 	TestEqual(TEXT("Returning to a visited section adopts the manual target"), F.Assist()->GetAttackTarget(), static_cast<AActor*>(F.B));
 	TestTrue(TEXT("Repeated section opens a facing window for the manual choice"), F.Assist()->IsAssisting());
+	TestTrue(TEXT("Repeated section exposes active facing speed"), F.Assist()->GetFacingSpeed() > 0.f);
+	TestNull(TEXT("Repeated section consumes the queued choice"), FRPGMeleeRetargetTestAccess::Pending(F.Assist()));
 	TestEqual(TEXT("Repeated section preserves spent displacement"), FRPGMeleeRetargetTestAccess::UsedBudget(F.Assist()), 20.f);
 	TestFalse(TEXT("Repeated section cannot add another lunge"), FRPGMeleeRetargetTestAccess::TranslationEligible(F.Assist()));
 	F.EnterSection(0.8f);
 	TestTrue(TEXT("Another manual choice is accepted before a same-section loop"), F.Lock()->SwitchTarget(1.f));
 	F.EnterSection(0.05f);
 	TestEqual(TEXT("Same-section timeline wrap consumes the next choice"), F.Assist()->GetAttackTarget(), static_cast<AActor*>(F.C));
+	TestTrue(TEXT("Same-section loop opens a facing window"), F.Assist()->IsAssisting());
+	TestNull(TEXT("Same-section loop clears its consumed choice"), FRPGMeleeRetargetTestAccess::Pending(F.Assist()));
 	TestEqual(TEXT("Same-section loop also preserves displacement budget"), FRPGMeleeRetargetTestAccess::UsedBudget(F.Assist()), 20.f);
 	TestFalse(TEXT("Same-section loop also prevents an added lunge"), FRPGMeleeRetargetTestAccess::TranslationEligible(F.Assist()));
+	F.Assist()->UpdateAssist(F.Assist()->WindupDuration + 0.01f);
+	TestFalse(TEXT("Repeated evaluation cannot reopen the consumed facing window"), F.Assist()->IsAssisting());
+	F.EnterSection(0.1f);
+	TestFalse(TEXT("Forward progress within the loop cannot reconsume manual intent"), F.Assist()->IsAssisting());
+	TestEqual(TEXT("Further evaluation preserves spent displacement"), FRPGMeleeRetargetTestAccess::UsedBudget(F.Assist()), 20.f);
 	return true;
 }
 
